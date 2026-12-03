@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   TrendingUp,
@@ -33,6 +33,7 @@ import {
   Medal,
   Calendar,
   Percent,
+  Loader2,
 } from "lucide-react";
 import {
   getUserData,
@@ -120,22 +121,26 @@ export default function AffiliateDashboard() {
   const [leaderboard, setLeaderboard] = useState([]);
   const [commissionPackages, setCommissionPackages] = useState([]);
   const [commissionCourses, setCommissionCourses] = useState([]);
-  const [leaderboardPeriod, setLeaderboardPeriod] = useState("monthly"); // 'weekly' | 'monthly' | 'yearly'
+  const [leaderboardPeriod, setLeaderboardPeriod] = useState("all_time"); // 'today' | 'weekly' | 'monthly' | 'all_time'
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardSearch, setLeaderboardSearch] = useState("");
+  const leaderboardReqIdRef = useRef(0);
 
   const handleLeaderboardPeriodChange = async (period) => {
     setLeaderboardPeriod(period);
     setLeaderboardLoading(true);
+    const reqId = ++leaderboardReqIdRef.current;
     try {
       const res = await getAffiliateLeaderboardApi(period);
-      if (res?.success) {
+      if (reqId === leaderboardReqIdRef.current && res?.success) {
         setLeaderboard(res.leaderboard || []);
       }
     } catch (err) {
       console.error("Failed to switch leaderboard period:", err);
     } finally {
-      setLeaderboardLoading(false);
+      if (reqId === leaderboardReqIdRef.current) {
+        setLeaderboardLoading(false);
+      }
     }
   };
 
@@ -147,7 +152,7 @@ export default function AffiliateDashboard() {
         getAffiliateStatsApi(),
         getAffiliateReferralsApi(),
         getAffiliateWalletApi(),
-        getAffiliateLeaderboardApi(),
+        getAffiliateLeaderboardApi(leaderboardPeriod),
         getAffiliateCommissionRatesApi(),
         getAffiliateConfigApi(),
         getPayoutMethodsApi(),
@@ -1406,16 +1411,17 @@ export default function AffiliateDashboard() {
                   <p className={`text-xs sm:text-sm mt-1 max-w-xl ${
                     darkMode ? "text-[#8A99AD]" : "text-[#64748B]"
                   }`}>
-                    Recognizing top revenue-generating student affiliates. Switch timeframes to view weekly breakouts, monthly toppers, and all-time champions.
+                    Recognizing top revenue-generating student affiliates. Switch timeframes to view today's leaders, weekly breakouts, monthly toppers, and all-time champions.
                   </p>
                 </div>
 
                 {/* Period Switcher Tabs */}
-                <div className="flex items-center gap-1.5 bg-gray-100 dark:bg-[#0E1420] p-1.5 rounded-2xl border border-gray-200 dark:border-[#222B3D] shrink-0 self-start md:self-auto">
+                <div className="flex flex-wrap items-center gap-1.5 bg-gray-100 dark:bg-[#0E1420] p-1.5 rounded-2xl border border-gray-200 dark:border-[#222B3D] shrink-0 self-start md:self-auto">
                   {[
+                    { id: "today", label: "🔥 Today" },
                     { id: "weekly", label: "⚡ Weekly (7D)" },
                     { id: "monthly", label: "📅 Monthly (30D)" },
-                    { id: "yearly", label: "👑 Yearly (All-Time)" },
+                    { id: "all_time", label: "👑 All-Time" },
                   ].map((p) => {
                     const isActive = leaderboardPeriod === p.id;
                     return (
@@ -1423,13 +1429,14 @@ export default function AffiliateDashboard() {
                         key={p.id}
                         type="button"
                         onClick={() => handleLeaderboardPeriodChange(p.id)}
-                        disabled={leaderboardLoading}
-                        className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${
+                        disabled={leaderboardLoading && isActive}
+                        className={`px-3 sm:px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 ${
                           isActive
                             ? "bg-linear-to-r from-amber-500 to-amber-600 text-white shadow-md shadow-amber-500/20"
                             : "text-[#64748B] hover:text-[#0F172A] dark:hover:text-white"
                         }`}
                       >
+                        {leaderboardLoading && isActive && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                         {p.label}
                       </button>
                     );
@@ -1439,13 +1446,40 @@ export default function AffiliateDashboard() {
 
               {/* TOP 3 PODIUM HERO SHOWCASE */}
               {(() => {
-                const list = displayLeaderboard;
-                const rank1 = list[0] || null;
-                const rank2 = list[1] || null;
-                const rank3 = list[2] || null;
+                const periodMetaMap = {
+                  today: { short: "Today's", desc: "today (IST)" },
+                  weekly: { short: "Weekly (7D)", desc: "the last 7 days" },
+                  monthly: { short: "Monthly (30D)", desc: "the last 30 days" },
+                  all_time: { short: "All-Time", desc: "all time" },
+                };
+                const periodMeta = periodMetaMap[leaderboardPeriod] || periodMetaMap.all_time;
+                const activeEarners = displayLeaderboard.filter((item) => (Number(item.raw_earnings) || 0) > 0);
+                const rank1 = activeEarners[0] || null;
+                const rank2 = activeEarners[1] || null;
+                const rank3 = activeEarners[2] || null;
+
+                if (!leaderboardLoading && activeEarners.length === 0) {
+                  return (
+                    <div
+                      className={`mb-8 rounded-3xl border border-dashed p-8 text-center ${
+                        darkMode
+                          ? "bg-[#0E1420]/60 border-[#222B3D] text-[#94A3B8]"
+                          : "bg-slate-50/70 border-slate-300 text-[#64748B]"
+                      }`}
+                    >
+                      <Trophy className="w-10 h-10 mx-auto text-amber-500/70 mb-2.5" />
+                      <h3 className={`text-base font-black ${darkMode ? "text-white" : "text-[#0F172A]"}`}>
+                        No commissions recorded for {periodMeta.desc} yet
+                      </h3>
+                      <p className="text-xs mt-1 max-w-md mx-auto">
+                        Share your referral link now to make the first sale and claim the #1 Champion spot!
+                      </p>
+                    </div>
+                  );
+                }
 
                 return (
-                  <div className="mb-10">
+                  <div className={`mb-10 transition-opacity duration-200 ${leaderboardLoading ? "opacity-60 pointer-events-none" : "opacity-100"}`}>
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6 items-end">
                       {/* ===================== RANK #2: SILVER PODIUM ===================== */}
                       {rank2 && (
@@ -1491,7 +1525,7 @@ export default function AffiliateDashboard() {
                           {/* Earnings */}
                           <div className="mt-4 pt-3 border-t border-inherit w-full">
                             <span className="text-[10px] uppercase font-bold text-[#8A99AD] block">
-                              {leaderboardPeriod === "weekly" ? "Weekly" : leaderboardPeriod === "yearly" ? "All-Time" : "Monthly"} Earnings
+                              {periodMeta.short} Earnings
                             </span>
                             <span className="text-xl font-black text-slate-700 dark:text-slate-200 mt-0.5 block">
                               {rank2.earnings}
@@ -1539,13 +1573,13 @@ export default function AffiliateDashboard() {
 
                           {/* Sales Count */}
                           <div className="mt-3 px-3.5 py-1.2 rounded-full bg-amber-500/20 text-amber-600 dark:text-amber-400 text-xs font-black border border-amber-500/30 flex items-center gap-1">
-                            <Flame size={13} /> {rank1.sales} Package Sales
+                            <Flame size={13} /> {rank1.sales} Conversions
                           </div>
 
                           {/* Earnings */}
                           <div className="mt-4 pt-4 border-t border-inherit w-full">
                             <span className="text-[11px] uppercase font-bold text-[#8A99AD] block">
-                              Total {leaderboardPeriod === "weekly" ? "Weekly" : leaderboardPeriod === "yearly" ? "All-Time" : "Monthly"} Payout
+                              {periodMeta.short} Earnings
                             </span>
                             <span className="text-2xl sm:text-3xl font-black bg-linear-to-r from-amber-500 via-amber-400 to-yellow-500 bg-clip-text text-transparent mt-0.5 block">
                               {rank1.earnings}
@@ -1598,7 +1632,7 @@ export default function AffiliateDashboard() {
                           {/* Earnings */}
                           <div className="mt-4 pt-3 border-t border-inherit w-full">
                             <span className="text-[10px] uppercase font-bold text-[#8A99AD] block">
-                              {leaderboardPeriod === "weekly" ? "Weekly" : leaderboardPeriod === "yearly" ? "All-Time" : "Monthly"} Earnings
+                              {periodMeta.short} Earnings
                             </span>
                             <span className="text-xl font-black text-amber-700 dark:text-amber-400 mt-0.5 block">
                               {rank3.earnings}
@@ -1612,41 +1646,63 @@ export default function AffiliateDashboard() {
               })()}
 
               {/* YOUR CURRENT STANDING BANNER */}
-              {user && (
-                <div
-                  className={`rounded-2xl p-4 sm:p-5 mb-8 border flex flex-col sm:flex-row items-center justify-between gap-4 transition-all ${
-                    darkMode
-                      ? "bg-linear-to-r from-[#0E1B33] via-[#122244] to-[#0E1B33] border-[#035BE3]/40"
-                      : "bg-linear-to-r from-blue-50 via-indigo-50/50 to-blue-50 border-blue-200 shadow-xs"
-                  }`}
-                >
-                  <div className="flex items-center gap-3.5 w-full sm:w-auto">
-                    <div className="w-12 h-12 rounded-2xl bg-[#035BE3] text-white flex items-center justify-center font-black text-lg shadow-md shrink-0">
-                      ⭐
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-blue-500/20 text-[#035BE3] uppercase">
-                          Your Active Standing
-                        </span>
-                        <span className="text-xs text-[#8A99AD]">({user.name})</span>
-                      </div>
-                      <p className="text-sm font-bold mt-0.5">
-                        You have generated <span className="text-emerald-500 font-black">{referrals.length} Sales</span> worth <span className="text-amber-500 font-black">₹{lifetimeEarned.toLocaleString()}</span> in commissions.
-                      </p>
-                    </div>
-                  </div>
+              {user && (() => {
+                const myRow = displayLeaderboard.find((r) => String(r.id) === String(user.id));
+                const periodLabel =
+                  leaderboardPeriod === "today"
+                    ? "Today"
+                    : leaderboardPeriod === "weekly"
+                    ? "Last 7 Days"
+                    : leaderboardPeriod === "monthly"
+                    ? "Last 30 Days"
+                    : "All-Time";
+                const shownSales = myRow ? myRow.sales : (leaderboardPeriod === "all_time" ? referrals.length : 0);
+                const shownEarnings = myRow
+                  ? Number(myRow.raw_earnings || 0)
+                  : (leaderboardPeriod === "all_time" ? lifetimeEarned : 0);
 
-                  <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
-                    <button
-                      onClick={handleCopyLink}
-                      className="px-4 py-2 rounded-xl text-xs font-black bg-[#035BE3] hover:bg-[#024bc0] text-white flex items-center gap-1.5 shadow-xs transition cursor-pointer"
-                    >
-                      <Share2 size={13} /> Share Link & Rank Up
-                    </button>
+                return (
+                  <div
+                    className={`rounded-2xl p-4 sm:p-5 mb-8 border flex flex-col sm:flex-row items-center justify-between gap-4 transition-all ${
+                      darkMode
+                        ? "bg-linear-to-r from-[#0E1B33] via-[#122244] to-[#0E1B33] border-[#035BE3]/40"
+                        : "bg-linear-to-r from-blue-50 via-indigo-50/50 to-blue-50 border-blue-200 shadow-xs"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3.5 w-full sm:w-auto">
+                      <div className="w-12 h-12 rounded-2xl bg-[#035BE3] text-white flex items-center justify-center font-black text-base shadow-md shrink-0">
+                        {myRow ? `#${myRow.rank}` : "⭐"}
+                      </div>
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-blue-500/20 text-[#035BE3] uppercase">
+                            Your {periodLabel} Standing
+                          </span>
+                          <span className="text-xs text-[#8A99AD]">({user.name})</span>
+                        </div>
+                        <p className="text-sm font-bold mt-0.5">
+                          {periodLabel}: <span className="text-emerald-500 font-black">{shownSales} Sales</span> worth{" "}
+                          <span className="text-amber-500 font-black">₹{shownEarnings.toLocaleString("en-IN")}</span>
+                          {leaderboardPeriod !== "all_time" && (
+                            <span className="text-xs font-semibold text-[#8A99AD] ml-2">
+                              (Lifetime Total: ₹{lifetimeEarned.toLocaleString("en-IN")})
+                            </span>
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
+                      <button
+                        onClick={handleCopyLink}
+                        className="px-4 py-2 rounded-xl text-xs font-black bg-[#035BE3] hover:bg-[#024bc0] text-white flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+                      >
+                        <Share2 size={13} /> Share Link & Rank Up
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* DETAILED RANKINGS TABLE & SEARCH */}
               <div className="space-y-4">
@@ -1655,7 +1711,17 @@ export default function AffiliateDashboard() {
                     <h3 className="text-base font-bold flex items-center gap-1.5">
                       <Users className="w-4 h-4 text-[#035BE3]" /> Full Leaderboard Rankings
                     </h3>
-                    <p className="text-xs text-[#8A99AD]">Showing all ranked affiliate partners for {leaderboardPeriod} timeframe</p>
+                    <p className="text-xs text-[#8A99AD]">
+                      Showing all ranked affiliate partners for{" "}
+                      {leaderboardPeriod === "today"
+                        ? "Today (IST)"
+                        : leaderboardPeriod === "weekly"
+                        ? "Last 7 Days"
+                        : leaderboardPeriod === "monthly"
+                        ? "Last 30 Days"
+                        : "All-Time"}{" "}
+                      timeframe
+                    </p>
                   </div>
 
                   {/* Search Bar */}
@@ -1675,7 +1741,7 @@ export default function AffiliateDashboard() {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto rounded-2xl border border-inherit">
+                <div className={`overflow-x-auto rounded-2xl border border-inherit transition-opacity duration-200 ${leaderboardLoading ? "opacity-60" : "opacity-100"}`}>
                   <table className="w-full text-left text-xs">
                     <thead
                       className={`border-b uppercase text-[10px] tracking-wider ${
@@ -1687,12 +1753,13 @@ export default function AffiliateDashboard() {
                       <tr>
                         <th className="py-3.5 px-5 font-bold">Rank</th>
                         <th className="py-3.5 px-5 font-bold">Affiliate Partner</th>
+                        <th className="py-3.5 px-5 font-bold">Conversions</th>
                         <th className="py-3.5 px-5 font-bold">Income Earned</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-inherit">
-                      {displayLeaderboard
-                        .filter((r) => {
+                      {(() => {
+                        const filteredRows = displayLeaderboard.filter((r) => {
                           const q = (headerSearch.trim() || leaderboardSearch.trim()).toLowerCase();
                           if (!q) return true;
                           return (
@@ -1700,16 +1767,28 @@ export default function AffiliateDashboard() {
                             String(r.student_id || "").toLowerCase().includes(q) ||
                             String(r.rank || "").includes(q)
                           );
-                        })
-                        .map((row) => {
-                          const isTop1 = row.rank === 1;
-                          const isTop2 = row.rank === 2;
-                          const isTop3 = row.rank === 3;
+                        });
+
+                        if (filteredRows.length === 0) {
+                          return (
+                            <tr>
+                              <td colSpan={4} className="py-10 text-center text-xs text-[#8A99AD]">
+                                No affiliate partners matched your filter.
+                              </td>
+                            </tr>
+                          );
+                        }
+
+                        return filteredRows.map((row) => {
+                          const hasEarnings = (Number(row.raw_earnings) || 0) > 0;
+                          const isTop1 = hasEarnings && row.rank === 1;
+                          const isTop2 = hasEarnings && row.rank === 2;
+                          const isTop3 = hasEarnings && row.rank === 3;
                           const isUser = user && (String(row.id) === String(user.id) || row.name?.toLowerCase() === user.name?.toLowerCase());
 
                           return (
                             <tr
-                              key={row.rank}
+                              key={row.id || row.rank}
                               className={`transition-colors ${
                                 isUser
                                   ? darkMode
@@ -1779,17 +1858,36 @@ export default function AffiliateDashboard() {
                                         </span>
                                       )}
                                     </div>
-                                    <span className="text-[10px] text-[#8A99AD] block">Verified Student Partner</span>
+                                    <span className="text-[10px] text-[#8A99AD] block font-mono">
+                                      {row.student_id || `KW${row.id}`} • Verified Partner
+                                    </span>
                                   </div>
                                 </div>
                               </td>
 
-                              <td className="py-3.5 px-5 font-black text-emerald-500 text-sm">
+                              <td className="py-3.5 px-5">
+                                <span
+                                  className={`px-2.5 py-1 rounded-full font-bold text-[11px] ${
+                                    row.sales > 0
+                                      ? darkMode
+                                        ? "bg-blue-950/60 text-blue-400 border border-blue-900/60"
+                                        : "bg-blue-50 text-[#035BE3] border border-blue-200"
+                                      : darkMode
+                                      ? "bg-[#1A2234] text-[#8A99AD]"
+                                      : "bg-slate-100 text-slate-500"
+                                  }`}
+                                >
+                                  {row.sales} {row.sales === 1 ? "Sale" : "Sales"}
+                                </span>
+                              </td>
+
+                              <td className={`py-3.5 px-5 font-black text-sm ${hasEarnings ? "text-emerald-500" : "text-[#8A99AD]"}`}>
                                 {row.earnings}
                               </td>
                             </tr>
                           );
-                        })}
+                        });
+                      })()}
                     </tbody>
                   </table>
                 </div>

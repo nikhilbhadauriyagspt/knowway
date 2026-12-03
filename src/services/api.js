@@ -549,8 +549,9 @@ export const requestAffiliatePayoutApi = (payoutData) => {
   });
 };
 
-export const getAffiliateLeaderboardApi = () => {
-  return apiRequest("/affiliate/leaderboard");
+export const getAffiliateLeaderboardApi = (period = "all_time") => {
+  const query = period ? `?period=${encodeURIComponent(period)}` : "";
+  return apiRequest(`/affiliate/leaderboard${query}`);
 };
 
 export const getAffiliateConfigApi = () => {

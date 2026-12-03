@@ -63,13 +63,15 @@ export const getAffiliateStats = async (req, res) => {
       [userId]
     );
 
+    const totalEarned = Math.max(Number(wallet.total_earned) || 0, Number(counts.sum_commission) || 0);
+
     return res.status(200).json({
       success: true,
       stats: {
         currentBalance: Number(wallet.current_balance) || 0,
-        totalEarned: Number(wallet.total_earned) || 0,
-        directEarnings: Number(wallet.direct_earnings) || Number(counts.direct_sum) || 0,
-        leadershipEarnings: Number(wallet.leadership_earnings) || Number(counts.leadership_sum) || 0,
+        totalEarned,
+        directEarnings: Math.max(Number(wallet.direct_earnings) || 0, Number(counts.direct_sum) || 0),
+        leadershipEarnings: Math.max(Number(wallet.leadership_earnings) || 0, Number(counts.leadership_sum) || 0),
         totalWithdrawn: Number(wallet.total_withdrawn) || 0,
         referralsCount: Number(counts.total_count) || 0,
         directReferralsCount: Number(counts.direct_count) || 0,
@@ -132,7 +134,7 @@ export const getAffiliateIncomeAnalytics = async (req, res) => {
       [userId]
     );
 
-    // 4. All Time Earnings
+    // 4. All Time Earnings (synced with affiliate_wallets.total_earned so dashboard & analytics always match)
     const [allTimeTotalRows] = await pool.query(
       `SELECT 
          COALESCE(SUM(commission_amount), 0) AS total_income,
@@ -143,6 +145,11 @@ export const getAffiliateIncomeAnalytics = async (req, res) => {
        WHERE referrer_id = ?`,
       [userId]
     );
+    const [walletSyncRows] = await pool.query(
+      "SELECT total_earned, direct_earnings, leadership_earnings FROM affiliate_wallets WHERE user_id = ? LIMIT 1",
+      [userId]
+    );
+    const walletSync = walletSyncRows[0] || {};
 
     // 5. Weekly (Current week starting Monday or past 7 days)
     const [weeklyRows] = await pool.query(
@@ -242,10 +249,10 @@ export const getAffiliateIncomeAnalytics = async (req, res) => {
           leadership: Number(last30DaysTotalRows[0]?.leadership_income) || 0,
         },
         allTime: {
-          income: Number(allTimeTotalRows[0]?.total_income) || 0,
+          income: Math.max(Number(allTimeTotalRows[0]?.total_income) || 0, Number(walletSync.total_earned) || 0),
           conversions: Number(allTimeTotalRows[0]?.total_conversions) || 0,
-          direct: Number(allTimeTotalRows[0]?.direct_income) || 0,
-          leadership: Number(allTimeTotalRows[0]?.leadership_income) || 0,
+          direct: Math.max(Number(allTimeTotalRows[0]?.direct_income) || 0, Number(walletSync.direct_earnings) || 0),
+          leadership: Math.max(Number(allTimeTotalRows[0]?.leadership_income) || 0, Number(walletSync.leadership_earnings) || 0),
         },
         daily: {
           income: Number(dailyRows[0]?.total_income) || 0,
@@ -676,42 +683,65 @@ export const requestPayout = async (req, res) => {
   }
 };
 
-// 5. GET /api/affiliate/leaderboard?period=weekly|monthly|yearly|all_time
+// 5. GET /api/affiliate/leaderboard?period=today|weekly|monthly|yearly|all_time
 export const getAffiliateLeaderboard = async (req, res) => {
+  const connection = await pool.getConnection();
   try {
-    const period = (req.query.period || "monthly").toLowerCase();
-    
+    // Enforce IST (+05:30) on this exact connection so CURDATE() matches Dashboard & Income Reports
+    await connection.query("SET time_zone = '+05:30'");
+
+    const rawPeriod = String(req.query.period || "all_time").trim().toLowerCase();
+
+    let period = "all_time";
     let timeFilter = "";
-    if (period === "weekly") {
-      timeFilter = "AND r.created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)";
-    } else if (period === "monthly") {
-      timeFilter = "AND r.created_at >= DATE_SUB(NOW(), INTERVAL 30 DAY)";
-    } else if (period === "yearly") {
-      timeFilter = "AND r.created_at >= DATE_SUB(NOW(), INTERVAL 365 DAY)";
+    if (rawPeriod === "today" || rawPeriod === "daily") {
+      period = "today";
+      timeFilter = "AND DATE(r.created_at) = CURDATE()";
+    } else if (rawPeriod === "weekly" || rawPeriod === "7d" || rawPeriod === "last7days") {
+      period = "weekly";
+      timeFilter = "AND DATE(r.created_at) >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)";
+    } else if (rawPeriod === "monthly" || rawPeriod === "30d" || rawPeriod === "last30days") {
+      period = "monthly";
+      timeFilter = "AND DATE(r.created_at) >= DATE_SUB(CURDATE(), INTERVAL 29 DAY)";
+    } else if (rawPeriod === "yearly" || rawPeriod === "365d") {
+      period = "yearly";
+      timeFilter = "AND (YEAR(r.created_at) = YEAR(CURDATE()) OR DATE(r.created_at) >= DATE_SUB(CURDATE(), INTERVAL 364 DAY))";
+    } else {
+      period = "all_time";
+      timeFilter = "";
     }
 
-    // Query 100% real affiliates from the database
-    const [topAffiliates] = await pool.query(`
+    // For all_time, sync with affiliate_wallets.total_earned via GREATEST() so leaderboard
+    // never shows lower earnings than the affiliate's own Dashboard Lifetime Total.
+    const earningsExpr =
+      period === "all_time"
+        ? "GREATEST(COALESCE(SUM(r.commission_amount), 0), COALESCE(w.total_earned, 0))"
+        : "COALESCE(SUM(r.commission_amount), 0)";
+
+    const [topAffiliates] = await connection.query(`
       SELECT u.id, u.name, u.student_id, u.referral_code, u.avatar_url,
-             COUNT(r.id) as total_sales,
-             COALESCE(SUM(r.commission_amount), 0) as total_earnings
+             COUNT(r.id) AS total_sales,
+             ${earningsExpr} AS total_earnings,
+             COALESCE(w.total_earned, 0) AS wallet_total_earned
       FROM users u
       LEFT JOIN affiliate_referrals r ON r.referrer_id = u.id ${timeFilter}
-      GROUP BY u.id, u.name, u.student_id, u.referral_code, u.avatar_url
+      LEFT JOIN affiliate_wallets w ON w.user_id = u.id
+      GROUP BY u.id, u.name, u.student_id, u.referral_code, u.avatar_url, w.total_earned
       ORDER BY total_earnings DESC, total_sales DESC, u.id ASC
       LIMIT 100
     `);
 
-    // Format 100% real DB results
     const formatted = topAffiliates.map((item, index) => {
-      let badge = "Pro";
-      if (index === 0) badge = "🏆 Gold";
-      else if (index === 1) badge = "🥈 Silver";
-      else if (index === 2) badge = "🥉 Bronze";
-      else if (index < 5) badge = "⭐ Star";
-
-      const earningsNum = Number(item.total_earnings) || 0;
+      const earningsNum = Math.round((Number(item.total_earnings) || 0) * 100) / 100;
       const salesNum = Number(item.total_sales) || 0;
+
+      let badge = "Pro";
+      if (earningsNum > 0) {
+        if (index === 0) badge = "🏆 Gold";
+        else if (index === 1) badge = "🥈 Silver";
+        else if (index === 2) badge = "🥉 Bronze";
+        else if (index < 5) badge = "⭐ Star";
+      }
 
       return {
         rank: index + 1,
@@ -721,6 +751,7 @@ export const getAffiliateLeaderboard = async (req, res) => {
         avatar: item.avatar_url || null,
         sales: salesNum,
         raw_earnings: earningsNum,
+        lifetime_earnings: Number(item.wallet_total_earned) || earningsNum,
         earnings: `₹${earningsNum.toLocaleString("en-IN")}`,
         badge,
       };
@@ -734,6 +765,8 @@ export const getAffiliateLeaderboard = async (req, res) => {
   } catch (err) {
     console.error("getAffiliateLeaderboard Error:", err);
     return res.status(500).json({ success: false, message: err.message });
+  } finally {
+    connection.release();
   }
 };
 
