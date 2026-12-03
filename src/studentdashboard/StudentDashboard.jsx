@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   BookOpen,
   Award,
@@ -51,8 +51,21 @@ import {
   uploadUserAvatarApi,
 } from "../services/api";
 
+const STUDENT_TAB_STORAGE_KEY = "skillpreneur_student_active_tab";
+const VALID_STUDENT_TABS = new Set([
+  "dashboard",
+  "all_courses",
+  "courses",
+  "packages",
+  "upgrade",
+  "freelance",
+  "certificates",
+  "profile",
+]);
+
 export default function StudentDashboard() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   // Theme & Layout States
   const [darkMode, setDarkMode] = useState(() => {
@@ -73,7 +86,32 @@ export default function StudentDashboard() {
     }
   }, [darkMode]);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState("dashboard"); // 'dashboard' | 'all_courses' | 'courses' | 'packages' | 'upgrade' | 'certificates' | 'profile'
+  const [activeTab, setActiveTab] = useState(() => {
+    const urlTab = searchParams.get("tab");
+    if (urlTab && VALID_STUDENT_TABS.has(urlTab)) return urlTab;
+    try {
+      const savedTab = sessionStorage.getItem(STUDENT_TAB_STORAGE_KEY);
+      if (savedTab && VALID_STUDENT_TABS.has(savedTab)) return savedTab;
+    } catch (_) {}
+    return "dashboard";
+  }); // 'dashboard' | 'all_courses' | 'courses' | 'packages' | 'upgrade' | 'freelance' | 'certificates' | 'profile'
+
+  // Sync activeTab with URL query params and sessionStorage so refresh stays on the same tab
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(STUDENT_TAB_STORAGE_KEY, activeTab);
+    } catch (_) {}
+
+    setSearchParams(
+      (prev) => {
+        if (prev.get("tab") === activeTab) return prev;
+        const next = new URLSearchParams(prev);
+        next.set("tab", activeTab);
+        return next;
+      },
+      { replace: true }
+    );
+  }, [activeTab, setSearchParams]);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
   const [isRefreshing, setIsRefreshing] = useState(false);

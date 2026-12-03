@@ -103,6 +103,9 @@ export const clearUserSession = () => {
     localStorage.removeItem(USER_DATA_KEY);
     localStorage.removeItem(`${LEGACY_PREFIX}_user_token`);
     localStorage.removeItem(`${LEGACY_PREFIX}_user_data`);
+    sessionStorage.removeItem("skillpreneur_affiliate_active_tab");
+    sessionStorage.removeItem("skillpreneur_affiliate_lb_period");
+    sessionStorage.removeItem("skillpreneur_student_active_tab");
     window.dispatchEvent(new Event("skillpreneur_auth_change"));
   } catch (err) {
     console.error("Failed to clear user session:", err);

@@ -387,7 +387,7 @@ export default function UserAvatarDropdown({
                   if (onProfileClick) {
                     onProfileClick("profile");
                   } else {
-                    navigate("/dashboard");
+                    navigate("/dashboard?tab=profile");
                   }
                 }
               }}

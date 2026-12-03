@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   TrendingUp,
   Wallet,
@@ -55,10 +55,34 @@ import AffiliateSidebar from "./components/AffiliateSidebar";
 import AffiliateIncomeReports from "./components/AffiliateIncomeReports";
 import AffiliateAnnouncements from "./components/AffiliateAnnouncements";
 
+const AFFILIATE_TAB_STORAGE_KEY = "skillpreneur_affiliate_active_tab";
+const AFFILIATE_LB_PERIOD_STORAGE_KEY = "skillpreneur_affiliate_lb_period";
+const VALID_AFFILIATE_TABS = new Set([
+  "overview",
+  "announcements",
+  "income_reports",
+  "referrals",
+  "wallet",
+  "matrix",
+  "tiers",
+  "leaderboard",
+  "promos",
+]);
+const VALID_LB_PERIODS = new Set(["today", "weekly", "monthly", "all_time"]);
+
 export default function AffiliateDashboard() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [user, setUser] = useState(null);
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useState(() => {
+    const urlTab = searchParams.get("tab");
+    if (urlTab && VALID_AFFILIATE_TABS.has(urlTab)) return urlTab;
+    try {
+      const savedTab = sessionStorage.getItem(AFFILIATE_TAB_STORAGE_KEY);
+      if (savedTab && VALID_AFFILIATE_TABS.has(savedTab)) return savedTab;
+    } catch (_) {}
+    return "overview";
+  });
   const [mobileOpen, setMobileOpen] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -121,10 +145,52 @@ export default function AffiliateDashboard() {
   const [leaderboard, setLeaderboard] = useState([]);
   const [commissionPackages, setCommissionPackages] = useState([]);
   const [commissionCourses, setCommissionCourses] = useState([]);
-  const [leaderboardPeriod, setLeaderboardPeriod] = useState("all_time"); // 'today' | 'weekly' | 'monthly' | 'all_time'
+  const [leaderboardPeriod, setLeaderboardPeriod] = useState(() => {
+    const urlPeriod = searchParams.get("period");
+    if (urlPeriod && VALID_LB_PERIODS.has(urlPeriod)) return urlPeriod;
+    try {
+      const savedPeriod = sessionStorage.getItem(AFFILIATE_LB_PERIOD_STORAGE_KEY);
+      if (savedPeriod && VALID_LB_PERIODS.has(savedPeriod)) return savedPeriod;
+    } catch (_) {}
+    return "all_time";
+  }); // 'today' | 'weekly' | 'monthly' | 'all_time'
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardSearch, setLeaderboardSearch] = useState("");
   const leaderboardReqIdRef = useRef(0);
+
+  // Sync activeTab & leaderboardPeriod with URL query params and sessionStorage so refresh stays on the same tab
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(AFFILIATE_TAB_STORAGE_KEY, activeTab);
+      sessionStorage.setItem(AFFILIATE_LB_PERIOD_STORAGE_KEY, leaderboardPeriod);
+    } catch (_) {}
+
+    setSearchParams(
+      (prev) => {
+        const currentUrlTab = prev.get("tab");
+        const currentUrlPeriod = prev.get("period");
+        const next = new URLSearchParams(prev);
+        let changed = false;
+
+        if (currentUrlTab !== activeTab) {
+          next.set("tab", activeTab);
+          changed = true;
+        }
+        if (activeTab === "leaderboard") {
+          if (currentUrlPeriod !== leaderboardPeriod) {
+            next.set("period", leaderboardPeriod);
+            changed = true;
+          }
+        } else if (currentUrlPeriod) {
+          next.delete("period");
+          changed = true;
+        }
+
+        return changed ? next : prev;
+      },
+      { replace: true }
+    );
+  }, [activeTab, leaderboardPeriod, setSearchParams]);
 
   const handleLeaderboardPeriodChange = async (period) => {
     setLeaderboardPeriod(period);
