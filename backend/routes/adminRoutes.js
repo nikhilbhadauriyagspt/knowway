@@ -76,6 +76,21 @@ const upload = multer({
   },
 });
 
+// Multer wrapper that always returns clean JSON errors instead of HTML 500
+const handleSingleFileUpload = (req, res, next) => {
+  upload.single("file")(req, res, (err) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError) {
+      const msg =
+        err.code === "LIMIT_FILE_SIZE"
+          ? "File is too large. Maximum allowed upload size is 250MB (Cloudinary free plan supports up to 100MB per video)."
+          : err.message;
+      return res.status(413).json({ success: false, message: msg });
+    }
+    return res.status(400).json({ success: false, message: err.message || "File upload error" });
+  });
+};
+
 // Super Admin Public Auth Route
 router.post("/login", adminLogin);
 
@@ -114,8 +129,8 @@ router.put("/courses/:id", updateCourse);
 router.delete("/courses/:id", deleteCourse);
 
 // Cloudinary Direct Upload Routes
-router.post("/upload/image", upload.single("file"), uploadImage);
-router.post("/upload/video", upload.single("file"), uploadVideo);
+router.post("/upload/image", handleSingleFileUpload, uploadImage);
+router.post("/upload/video", handleSingleFileUpload, uploadVideo);
 
 // System Settings (Cloudinary & SMTP config)
 router.get("/settings", getSystemSettings);

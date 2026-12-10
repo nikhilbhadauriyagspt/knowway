@@ -162,9 +162,14 @@ export default function SecureVideoPlayer({
   const hasTriggeredEndRef = useRef(false);
   const [resumedToast, setResumedToast] = useState(null);
   const lastSavedTimeRef = useRef(0);
+  const [videoError, setVideoError] = useState(null);
+  const [retryCount, setRetryCount] = useState(0);
+
+  const cleanSrc = typeof src === "string" ? src.trim() : "";
 
   // Resume playback from initialTime / saved bookmark
   const handleLoadedMetadata = () => {
+    setVideoError(null);
     if (!videoRef.current) return;
     const seekTarget = Number(initialTime) || 0;
     if (seekTarget > 2 && videoRef.current.duration > seekTarget + 3) {
@@ -179,7 +184,24 @@ export default function SecureVideoPlayer({
 
   useEffect(() => {
     hasTriggeredEndRef.current = false;
-  }, [src]);
+    setVideoError(null);
+  }, [cleanSrc]);
+
+  const handleVideoError = () => {
+    const mediaErr = videoRef.current?.error;
+    let msg = "Unable to load this video stream. Please check the video link or re-upload from Admin.";
+    if (mediaErr) {
+      if (mediaErr.code === 2) msg = "Network error while loading video stream. Please check your connection and retry.";
+      else if (mediaErr.code === 3) msg = "Video decoding error. Try re-uploading as standard H.264 MP4.";
+      else if (mediaErr.code === 4) msg = "Video source not found or unsupported format (404 / invalid link).";
+    }
+    setVideoError(msg);
+  };
+
+  const handleRetryVideo = () => {
+    setVideoError(null);
+    setRetryCount((c) => c + 1);
+  };
 
   const handleTimeUpdate = () => {
     if (!videoRef.current) return;
@@ -231,26 +253,50 @@ export default function SecureVideoPlayer({
       )}
 
       {/* HTML5 VIDEO TAG */}
-      {isUnlocked && src ? (
-        <video
-          ref={videoRef}
-          src={src}
-          poster={poster}
-          controls
-          controlsList="nodownload noplaybackrate"
-          disablePictureInPicture
-          disableRemotePlayback
-          onLoadedMetadata={handleLoadedMetadata}
-          onTimeUpdate={handleTimeUpdate}
-          onEnded={() => {
-            hasTriggeredEndRef.current = true;
-            if (onEnded) onEnded();
-          }}
-          onContextMenu={handleContextMenu}
-          className={`w-full h-full object-contain transition-all duration-300 ${
-            isScreenProtected ? "filter blur-2xl opacity-10" : ""
-          }`}
-        />
+      {isUnlocked && cleanSrc ? (
+        videoError ? (
+          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-white space-y-3 bg-[#0B0F17]">
+            <div className="w-12 h-12 rounded-2xl bg-red-500/15 text-red-400 border border-red-500/30 flex items-center justify-center">
+              <AlertTriangle size={24} />
+            </div>
+            <div className="max-w-md space-y-1">
+              <h3 className="text-sm font-bold text-white">Video Playback Error</h3>
+              <p className="text-xs text-gray-300 leading-relaxed">{videoError}</p>
+            </div>
+            <button
+              type="button"
+              onClick={handleRetryVideo}
+              className="px-4 py-2 rounded-full bg-[#035BE3] hover:bg-[#024bc0] text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <RotateCcw size={13} />
+              <span>Retry Video</span>
+            </button>
+          </div>
+        ) : (
+          <video
+            key={`${cleanSrc}-${retryCount}`}
+            ref={videoRef}
+            src={cleanSrc}
+            poster={poster}
+            controls
+            playsInline
+            preload="metadata"
+            controlsList="nodownload noplaybackrate"
+            disablePictureInPicture
+            disableRemotePlayback
+            onLoadedMetadata={handleLoadedMetadata}
+            onTimeUpdate={handleTimeUpdate}
+            onError={handleVideoError}
+            onEnded={() => {
+              hasTriggeredEndRef.current = true;
+              if (onEnded) onEnded();
+            }}
+            onContextMenu={handleContextMenu}
+            className={`w-full h-full object-contain transition-all duration-300 ${
+              isScreenProtected ? "filter blur-2xl opacity-10" : ""
+            }`}
+          />
+        )
       ) : (
         /* Fallback Locked / Placeholder */
         <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center text-white">
@@ -312,7 +358,11 @@ export default function SecureVideoPlayer({
           </div>
           <button
             type="button"
-            onClick={() => setIsScreenProtected(false)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setIsScreenProtected(false);
+              videoRef.current?.play().catch(() => {});
+            }}
             className="px-5 py-2 rounded-full bg-[#035BE3] hover:bg-[#024bc0] text-white text-xs font-bold transition shadow-lg cursor-pointer"
           >
             Click to Resume Playback

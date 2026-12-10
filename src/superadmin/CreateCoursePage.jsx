@@ -83,8 +83,13 @@ export default function CreateCoursePage() {
   const [isUploadingThumb, setIsUploadingThumb] = useState(false);
   const thumbInputRef = useRef(null);
 
-  // Video Upload State per lecture: { [lecId]: boolean }
+  // Video Upload State per lecture: { [lecId]: boolean | number | string }
   const [uploadingLectures, setUploadingLectures] = useState({});
+  const [uploadProgress, setUploadProgress] = useState({});
+  const [uploadErrors, setUploadErrors] = useState({});
+  const [previewVideoLecId, setPreviewVideoLecId] = useState(null);
+  const [isSavingCurriculum, setIsSavingCurriculum] = useState(false);
+  const sectionsRef = useRef([]);
 
   // Mentors and Cloudinary Settings
   const [mentorsList, setMentorsList] = useState([]);
@@ -231,6 +236,10 @@ export default function CreateCoursePage() {
       ],
     },
   ]);
+
+  useEffect(() => {
+    sectionsRef.current = sections;
+  }, [sections]);
 
   // ========================================================
   // QUIZ QUESTIONS FOR ACCREDITED CERTIFICATION STATE
@@ -479,6 +488,54 @@ export default function CreateCoursePage() {
     }
   };
 
+  // Helper to flatten sections into API lectures payload
+  const buildFlattenedLectures = (sectionsList) => {
+    const flattened = [];
+    let globalOrder = 1;
+    sectionsList.forEach((sec) => {
+      sec.lectures.forEach((lec) => {
+        flattened.push({
+          section_name: sec.section_name || "General Module",
+          lecture_order: globalOrder++,
+          title: lec.title || "Video Lesson",
+          duration: lec.duration || "10m",
+          video_url: (lec.video_url || "").trim(),
+          is_free_preview: Boolean(lec.is_free_preview),
+        });
+      });
+    });
+    return flattened;
+  };
+
+  // Quick-save curriculum directly to DB in Edit Mode
+  const handleQuickSaveCurriculum = async (overrideSections = null, silentSuccessMsg = null) => {
+    if (!isEditMode || !id) return false;
+    const activeUploads = Object.values(uploadingLectures).some(Boolean);
+    if (!overrideSections && activeUploads) {
+      showToast("Please wait for video uploads to finish before saving.", "error");
+      return false;
+    }
+
+    setIsSavingCurriculum(true);
+    try {
+      const targetSections = overrideSections || sections;
+      const flattenedLectures = buildFlattenedLectures(targetSections);
+      const res = await updateCourseApi(id, { lectures: flattenedLectures });
+      if (res?.success) {
+        showToast(silentSuccessMsg || "Curriculum & videos saved to database!");
+        return true;
+      } else {
+        showToast(res?.message || "Failed to save curriculum changes", "error");
+        return false;
+      }
+    } catch (err) {
+      showToast(err.message || "Failed to save curriculum changes", "error");
+      return false;
+    } finally {
+      setIsSavingCurriculum(false);
+    }
+  };
+
   // Handle Video File Upload for a specific lecture
   const handleVideoFileUpload = async (secIdx, lecIdx, file) => {
     if (!file) return;
@@ -488,29 +545,69 @@ export default function CreateCoursePage() {
       return;
     }
 
-    const lecId = sections[secIdx].lectures[lecIdx].id;
+    const targetLecture = sections[secIdx]?.lectures?.[lecIdx];
+    if (!targetLecture) return;
+    const lecId = targetLecture.id;
+
     setUploadingLectures((prev) => ({ ...prev, [lecId]: true }));
+    setUploadProgress((prev) => ({ ...prev, [lecId]: 5 }));
+    setUploadErrors((prev) => {
+      const next = { ...prev };
+      delete next[lecId];
+      return next;
+    });
 
     try {
-      const res = await uploadVideoApi(file, "skillpreneur_courses/lectures");
-      if (res?.success && res.data?.url) {
-        setSections((prev) => {
-          const updated = [...prev];
-          const targetLec = updated[secIdx].lectures[lecIdx];
-          targetLec.video_url = res.data.url;
-          if (res.data.duration) {
-            targetLec.duration = res.data.duration;
+      const res = await uploadVideoApi(file, "skillpreneur_courses/lectures", (pct) => {
+        setUploadProgress((prev) => ({ ...prev, [lecId]: pct }));
+      });
+      const uploadedUrl = res?.data?.url || res?.url;
+      if (res?.success && uploadedUrl) {
+        const nextSections = (sectionsRef.current || sections).map((sec) => ({
+          ...sec,
+          lectures: sec.lectures.map((lec) => {
+            if (lec.id !== lecId) return lec;
+            return {
+              ...lec,
+              video_url: uploadedUrl,
+              duration: res.data?.duration || lec.duration,
+            };
+          }),
+        }));
+        sectionsRef.current = nextSections;
+        setSections(nextSections);
+
+        // In Edit Mode, immediately persist the uploaded video URL to DB so it cannot be lost
+        if (isEditMode && id) {
+          const saved = await handleQuickSaveCurriculum(
+            nextSections,
+            `Video uploaded & saved! (${res.data?.duration || "Ready"})`
+          );
+          if (!saved) {
+            showToast(
+              `Video uploaded to Cloudinary (${res.data?.duration || "Ready"}), but DB save failed — click 'Save Videos Now' or Step 5 Save.`,
+              "error"
+            );
           }
-          return updated;
-        });
-        showToast(`Video uploaded successfully! (${res.data.duration || "Ready"})`);
+        } else {
+          showToast(`Video uploaded successfully! (${res.data?.duration || "Ready"})`);
+        }
       } else {
-        showToast(res?.message || "Failed to upload video", "error");
+        const errMsg = res?.message || "Failed to upload video";
+        setUploadErrors((prev) => ({ ...prev, [lecId]: errMsg }));
+        showToast(errMsg, "error");
       }
     } catch (err) {
-      showToast(err.message || "Error uploading video to Cloudinary", "error");
+      const errMsg = err.message || "Error uploading video to Cloudinary";
+      setUploadErrors((prev) => ({ ...prev, [lecId]: errMsg }));
+      showToast(errMsg, "error");
     } finally {
       setUploadingLectures((prev) => ({ ...prev, [lecId]: false }));
+      setUploadProgress((prev) => {
+        const next = { ...prev };
+        delete next[lecId];
+        return next;
+      });
     }
   };
 
@@ -587,48 +684,60 @@ export default function CreateCoursePage() {
   };
 
   const handleUpdateSectionName = (secIndex, newName) => {
-    setSections((prev) => {
-      const updated = [...prev];
-      updated[secIndex].section_name = newName;
-      return updated;
-    });
+    setSections((prev) =>
+      prev.map((sec, idx) => (idx === secIndex ? { ...sec, section_name: newName } : sec))
+    );
   };
 
   // Lecture Operations
   const handleAddLecture = (secIndex) => {
-    setSections((prev) => {
-      const updated = [...prev];
-      const targetSec = updated[secIndex];
-      targetSec.lectures.push({
-        id: `lec-${Date.now()}`,
-        title: `Lesson ${targetSec.lectures.length + 1}: Practical Workflow`,
-        duration: "12m",
-        video_url: "",
-        is_free_preview: false,
-        mode: "file",
-      });
-      return updated;
-    });
+    setSections((prev) =>
+      prev.map((sec, idx) => {
+        if (idx !== secIndex) return sec;
+        return {
+          ...sec,
+          lectures: [
+            ...sec.lectures,
+            {
+              id: `lec-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+              title: `Lesson ${sec.lectures.length + 1}: Practical Workflow`,
+              duration: "12m",
+              video_url: "",
+              is_free_preview: false,
+              mode: "file",
+            },
+          ],
+        };
+      })
+    );
   };
 
   const handleRemoveLecture = (secIndex, lecIndex) => {
-    setSections((prev) => {
-      const updated = [...prev];
-      if (updated[secIndex].lectures.length <= 1) {
-        showToast("Each section must have at least 1 video lecture", "error");
-        return updated;
-      }
-      updated[secIndex].lectures = updated[secIndex].lectures.filter((_, idx) => idx !== lecIndex);
-      return updated;
-    });
+    if ((sections[secIndex]?.lectures?.length || 0) <= 1) {
+      showToast("Each section must have at least 1 video lecture", "error");
+      return;
+    }
+    setSections((prev) =>
+      prev.map((sec, idx) =>
+        idx === secIndex
+          ? { ...sec, lectures: sec.lectures.filter((_, lIdx) => lIdx !== lecIndex) }
+          : sec
+      )
+    );
   };
 
   const handleUpdateLecture = (secIndex, lecIndex, field, value) => {
-    setSections((prev) => {
-      const updated = [...prev];
-      updated[secIndex].lectures[lecIndex][field] = value;
-      return updated;
-    });
+    setSections((prev) =>
+      prev.map((sec, sIdx) => {
+        if (sIdx !== secIndex) return sec;
+        return {
+          ...sec,
+          lectures: sec.lectures.map((lec, lIdx) =>
+            lIdx === lecIndex ? { ...lec, [field]: value } : lec
+          ),
+        };
+      })
+    );
   };
 
   // Total lectures count helper
@@ -656,6 +765,10 @@ export default function CreateCoursePage() {
         return;
       }
     } else if (currentStep === 3) {
+      if (Object.values(uploadingLectures).some(Boolean)) {
+        showToast("Please wait for the video upload to complete before continuing.", "error");
+        return;
+      }
       if (totalLecturesCount === 0) {
         showToast("Please add at least 1 lecture", "error");
         return;
@@ -678,6 +791,11 @@ export default function CreateCoursePage() {
 
   // Submit Final Course Payload
   const handleSubmitCourse = async () => {
+    if (Object.values(uploadingLectures).some(Boolean)) {
+      showToast("Please wait for all video uploads to finish before saving.", "error");
+      return;
+    }
+
     if (!courseData.title.trim()) {
       showToast("Course Title is required", "error");
       setCurrentStep(1);
@@ -687,21 +805,7 @@ export default function CreateCoursePage() {
     setIsSubmitting(true);
 
     try {
-      const flattenedLectures = [];
-      let globalOrder = 1;
-
-      sections.forEach((sec) => {
-        sec.lectures.forEach((lec) => {
-          flattenedLectures.push({
-            section_name: sec.section_name || "General Module",
-            lecture_order: globalOrder++,
-            title: lec.title || "Video Lesson",
-            duration: lec.duration || "10m",
-            video_url: lec.video_url || "",
-            is_free_preview: Boolean(lec.is_free_preview),
-          });
-        });
-      });
+      const flattenedLectures = buildFlattenedLectures(sections);
 
       const validQuizQuestions = quizQuestions
         .filter((q) => q.question.trim())
@@ -1608,10 +1712,25 @@ export default function CreateCoursePage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
                     <span className="text-xs font-bold text-emerald-600 bg-emerald-50 px-3.5 py-1.5 rounded-full border border-emerald-200">
                       {totalLecturesCount} Total Video Parts
                     </span>
+                    {isEditMode && (
+                      <button
+                        type="button"
+                        onClick={() => handleQuickSaveCurriculum()}
+                        disabled={isSavingCurriculum || Object.values(uploadingLectures).some(Boolean)}
+                        className="h-11 px-5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold rounded-full transition flex items-center gap-1.5 cursor-pointer shadow-sm"
+                      >
+                        {isSavingCurriculum ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Check className="w-4 h-4" />
+                        )}
+                        <span>{isSavingCurriculum ? "Saving..." : "Save Videos Now"}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleAddSection}
@@ -1816,8 +1935,10 @@ export default function CreateCoursePage() {
                                   ) : (
                                     <div className="flex items-center gap-2">
                                       <label
-                                        className={`flex-1 h-11 flex items-center justify-between border border-dashed rounded-full px-5 cursor-pointer text-xs font-semibold transition ${
-                                          darkMode
+                                        className={`flex-1 min-w-0 h-11 flex items-center justify-between gap-2 border border-dashed rounded-full px-5 cursor-pointer text-xs font-semibold transition ${
+                                          uploadErrors[lec.id]
+                                            ? "border-red-400 bg-red-50/60 dark:bg-red-950/20"
+                                            : darkMode
                                             ? "border-[#222B3D] bg-[#0B0F17] hover:border-[#035BE3]"
                                             : "border-[#CBD5E1] bg-[#F8FAFD] hover:border-[#035BE3]"
                                         }`}
@@ -1825,36 +1946,91 @@ export default function CreateCoursePage() {
                                         <input
                                           type="file"
                                           accept="video/*"
+                                          disabled={isUploading}
                                           onChange={(e) => {
                                             const f = e.target.files?.[0];
+                                            e.target.value = "";
                                             if (f) handleVideoFileUpload(secIdx, lecIdx, f);
                                           }}
                                           className="hidden"
                                         />
                                         {isUploading ? (
-                                          <div className="flex items-center gap-2 text-[#035BE3]">
-                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                            <span>Uploading video to Cloudinary...</span>
+                                          <div className="flex items-center gap-2 text-[#035BE3] truncate">
+                                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                                            <span className="truncate">
+                                              {uploadProgress[lec.id] >= 90
+                                                ? "Processing on Cloudinary..."
+                                                : `Uploading video... ${uploadProgress[lec.id] || 0}%`}
+                                            </span>
                                           </div>
                                         ) : lec.video_url ? (
-                                          <div className="flex items-center gap-2 text-emerald-600 truncate">
+                                          <div className="flex items-center gap-2 text-emerald-600 truncate min-w-0">
                                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                                             <span className="truncate font-mono text-[11px]">{lec.video_url}</span>
                                           </div>
                                         ) : (
-                                          <div className="flex items-center gap-2 text-[#64748B]">
-                                            <UploadCloud className="w-3.5 h-3.5 text-[#035BE3]" />
-                                            <span>Choose video file (.mp4, .mov)</span>
+                                          <div className="flex items-center gap-2 text-[#64748B] truncate">
+                                            <UploadCloud className="w-3.5 h-3.5 text-[#035BE3] shrink-0" />
+                                            <span className="truncate">Choose video file (.mp4, .mov)</span>
                                           </div>
                                         )}
-                                        <span className="text-[10px] text-[#035BE3] font-bold bg-[#035BE3]/10 px-2.5 py-1 rounded-full">
-                                          Browse
+                                        <span className="text-[10px] text-[#035BE3] font-bold bg-[#035BE3]/10 px-2.5 py-1 rounded-full shrink-0">
+                                          {isUploading ? `${uploadProgress[lec.id] || 0}%` : lec.video_url ? "Replace" : "Browse"}
                                         </span>
                                       </label>
+
+                                      {lec.video_url && !isUploading && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setPreviewVideoLecId((prev) => (prev === lec.id ? null : lec.id))
+                                            }
+                                            className="h-11 px-3.5 rounded-full border border-[#035BE3]/30 bg-[#035BE3]/10 text-[#035BE3] hover:bg-[#035BE3] hover:text-white text-[11px] font-bold flex items-center gap-1.5 shrink-0 transition cursor-pointer"
+                                            title="Preview Uploaded Video"
+                                          >
+                                            <Eye className="w-3.5 h-3.5" />
+                                            <span>{previewVideoLecId === lec.id ? "Hide" : "Preview"}</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              handleUpdateLecture(secIdx, lecIdx, "video_url", "");
+                                              if (previewVideoLecId === lec.id) setPreviewVideoLecId(null);
+                                            }}
+                                            className="h-11 w-11 rounded-full border border-red-200 dark:border-red-900/50 text-red-500 hover:bg-red-500/10 flex items-center justify-center shrink-0 transition cursor-pointer"
+                                            title="Clear Video URL"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        </>
+                                      )}
                                     </div>
                                   )}
                                 </div>
                               </div>
+
+                              {/* Persistent Upload Error Banner */}
+                              {uploadErrors[lec.id] && (
+                                <div className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-red-600 dark:text-red-400 text-xs font-semibold">
+                                  <AlertCircle className="w-4 h-4 shrink-0" />
+                                  <span>Upload failed: {uploadErrors[lec.id]}</span>
+                                </div>
+                              )}
+
+                              {/* Inline Video Preview Player so Admin can verify uploaded video */}
+                              {previewVideoLecId === lec.id && lec.video_url && (
+                                <div className="rounded-2xl overflow-hidden bg-black border border-gray-800 aspect-video max-w-lg">
+                                  <video
+                                    key={lec.video_url}
+                                    src={lec.video_url}
+                                    controls
+                                    playsInline
+                                    preload="metadata"
+                                    className="w-full h-full object-contain"
+                                  />
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -2208,15 +2384,26 @@ export default function CreateCoursePage() {
                                   <span className="truncate pr-2">
                                     • {lec.title} ({lec.duration})
                                   </span>
-                                  <span
-                                    className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full shrink-0 border ${
-                                      lec.is_free_preview
-                                        ? (darkMode ? "bg-emerald-950/50 text-emerald-400 border-emerald-800" : "bg-emerald-50 text-emerald-700 border-emerald-200")
-                                        : (darkMode ? "bg-gray-800 text-gray-400 border-gray-700" : "bg-gray-100 text-gray-500 border-gray-200")
-                                    }`}
-                                  >
-                                    {lec.is_free_preview ? "Free Preview" : "Locked"}
-                                  </span>
+                                  <div className="flex items-center gap-1.5 shrink-0">
+                                    <span
+                                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                                        lec.video_url
+                                          ? (darkMode ? "bg-blue-950/50 text-blue-400 border-blue-800" : "bg-blue-50 text-[#035BE3] border-blue-200")
+                                          : (darkMode ? "bg-amber-950/50 text-amber-400 border-amber-800" : "bg-amber-50 text-amber-700 border-amber-200")
+                                      }`}
+                                    >
+                                      {lec.video_url ? "Video Ready" : "No Video"}
+                                    </span>
+                                    <span
+                                      className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                                        lec.is_free_preview
+                                          ? (darkMode ? "bg-emerald-950/50 text-emerald-400 border-emerald-800" : "bg-emerald-50 text-emerald-700 border-emerald-200")
+                                          : (darkMode ? "bg-gray-800 text-gray-400 border-gray-700" : "bg-gray-100 text-gray-500 border-gray-200")
+                                      }`}
+                                    >
+                                      {lec.is_free_preview ? "Free Preview" : "Locked"}
+                                    </span>
+                                  </div>
                                 </div>
                               ))}
                             </div>

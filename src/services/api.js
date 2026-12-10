@@ -416,28 +416,69 @@ export const uploadImageApi = async (file, folder = "skillpreneur_images") => {
   return data;
 };
 
-export const uploadVideoApi = async (file, folder = "skillpreneur_courses/lectures") => {
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("folder", folder);
+export const uploadVideoApi = (file, folder = "skillpreneur_courses/lectures", onProgress = null) => {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("folder", folder);
 
-  const token = getAdminToken();
-  const headers = {};
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_BASE_URL}/admin/upload/video`);
 
-  const response = await fetch(`${API_BASE_URL}/admin/upload/video`, {
-    method: "POST",
-    headers,
-    body: formData,
+    const token = getAdminToken();
+    if (token) {
+      xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && typeof onProgress === "function") {
+        // Reserve 90-100% for backend -> Cloudinary streaming phase
+        const pct = Math.min(90, Math.round((event.loaded / event.total) * 90));
+        onProgress(pct);
+      }
+    };
+
+    xhr.onload = () => {
+      let data = null;
+      try {
+        data = JSON.parse(xhr.responseText || "{}");
+      } catch {
+        return reject(
+          new Error(
+            xhr.status === 413
+              ? "Video file is too large for upload."
+              : `Server returned an unexpected response (HTTP ${xhr.status}).`
+          )
+        );
+      }
+
+      if (xhr.status < 200 || xhr.status >= 300 || !data?.success) {
+        return reject(new Error(data?.message || `Failed to upload video (HTTP ${xhr.status})`));
+      }
+
+      const resolvedUrl = data?.data?.url || data?.url || "";
+      if (!resolvedUrl) {
+        return reject(new Error("Upload completed but no video URL was returned."));
+      }
+
+      if (!data.data) data.data = {};
+      data.data.url = resolvedUrl;
+      data.url = resolvedUrl;
+      if (typeof onProgress === "function") onProgress(100);
+      resolve(data);
+    };
+
+    xhr.onerror = () => {
+      reject(new Error("Network error while uploading video. Please check backend connection and try again."));
+    };
+
+    xhr.ontimeout = () => {
+      reject(new Error("Video upload timed out. Try a smaller/compressed MP4 file."));
+    };
+
+    xhr.timeout = 10 * 60 * 1000; // 10 minutes
+    xhr.send(formData);
   });
-
-  const data = await response.json();
-  if (!response.ok) {
-    throw new Error(data.message || "Failed to upload video");
-  }
-  return data;
 };
 
 // ============================================================

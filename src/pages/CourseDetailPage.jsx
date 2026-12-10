@@ -476,9 +476,9 @@ export default function CourseDetailPage() {
             {/* Video Player Frame */}
             <div className="relative aspect-video rounded-2xl overflow-hidden bg-black border border-gray-900 shadow-md flex items-center justify-center">
               {Boolean(isEnrolled || activeLecture?.is_free_preview) ? (
-                activeLecture?.video_url ? (
+                activeLecture?.video_url && activeLecture.video_url.trim() !== "" ? (
                   <SecureVideoPlayer
-                    key={activeLecture?.id}
+                    key={`${activeLecture?.id}-${activeLecture?.video_url}`}
                     src={activeLecture.video_url}
                     poster={currentCourse.thumbnail_url}
                     title={activeLecture.title}
@@ -494,13 +494,16 @@ export default function CourseDetailPage() {
                     <img
                       src={currentCourse.thumbnail_url}
                       alt="Thumbnail"
-                      className="w-full h-full object-cover opacity-25"
+                      className="w-full h-full object-cover opacity-20"
                     />
-                    <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center text-white space-y-2">
-                      <div className="w-12 h-12 rounded-full bg-[#035BE3] flex items-center justify-center shadow-md animate-pulse">
-                        <Play size={20} className="fill-current ml-0.5" />
+                    <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center text-white space-y-2 max-w-sm mx-auto">
+                      <div className="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center shadow-md">
+                        <Play size={20} className="ml-0.5" />
                       </div>
                       <h3 className="text-sm font-bold">{activeLecture?.title || "Video Lecture"}</h3>
+                      <p className="text-[11px] text-gray-300 leading-relaxed">
+                        Video has not been uploaded for this lesson yet. Upload a video in Admin Course Studio to play it here.
+                      </p>
                     </div>
                   </div>
                 )

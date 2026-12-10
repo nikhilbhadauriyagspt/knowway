@@ -702,11 +702,13 @@ export const updateCourse = async (req, res) => {
             i + 1,
             l.title || `Lecture ${i + 1}`,
             l.duration || "5m",
-            l.video_url || "",
+            (l.video_url || "").trim(),
             Boolean(l.is_free_preview),
           ]
         );
       }
+
+      await connection.query("UPDATE courses SET total_lectures = ? WHERE id = ?", [lectures.length, id]);
     }
 
     // If quiz_questions array is provided, sync course_quizzes

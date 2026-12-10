@@ -367,7 +367,7 @@ export const initDB = async () => {
       const c1Id = c1Result.insertId;
       await connection.query(
         `INSERT INTO course_lectures (course_id, section_name, lecture_order, title, duration, video_url, is_free_preview) VALUES
-        (?, 'Introduction', 1, 'Introduction to Meta Ads', '1m', 'https://res.cloudinary.com/demo/video/upload/sample.mp4', TRUE),
+        (?, 'Introduction', 1, 'Introduction to Meta Ads', '1m', '', TRUE),
         (?, 'Introduction', 2, 'Mindset & Structure of Business Manager', '8m', '', TRUE),
         (?, 'Introduction', 3, 'Audience Targeting & Strategy', '7m', '', FALSE),
         (?, 'Campaign Execution', 4, 'Creating Meta Ads Campaign Step-by-Step', '27m', '', FALSE),
@@ -402,7 +402,7 @@ export const initDB = async () => {
       const c2Id = c2Result.insertId;
       await connection.query(
         `INSERT INTO course_lectures (course_id, section_name, lecture_order, title, duration, video_url, is_free_preview) VALUES
-        (?, 'Foundations', 1, 'Freelancing Mindset & Positioning', '12m', 'https://res.cloudinary.com/demo/video/upload/sample.mp4', TRUE),
+        (?, 'Foundations', 1, 'Freelancing Mindset & Positioning', '12m', '', TRUE),
         (?, 'Foundations', 2, 'Portfolio Building without Past Clients', '25m', '', FALSE),
         (?, 'Client Acquisition', 3, 'Inbound vs Outbound Prospecting', '30m', '', FALSE),
         (?, 'Client Acquisition', 4, 'Sales Calls & Closing Frameworks', '45m', '', FALSE),
@@ -436,7 +436,7 @@ export const initDB = async () => {
       const c3Id = c3Result.insertId;
       await connection.query(
         `INSERT INTO course_lectures (course_id, section_name, lecture_order, title, duration, video_url, is_free_preview) VALUES
-        (?, 'Getting Started', 1, 'Premiere Pro Interface & Workspace Setup', '15m', 'https://res.cloudinary.com/demo/video/upload/sample.mp4', TRUE),
+        (?, 'Getting Started', 1, 'Premiere Pro Interface & Workspace Setup', '15m', '', TRUE),
         (?, 'Getting Started', 2, 'Cuts, Transitions & Rough Cut Assembly', '35m', '', FALSE),
         (?, 'Motion & Effects', 3, 'Keyframing & Seamless Transitions', '40m', '', FALSE),
         (?, 'Audio & Color', 4, 'Audio Cleaning & Sound Effects Layering', '30m', '', FALSE),
@@ -469,7 +469,7 @@ export const initDB = async () => {
       const c4Id = c4Result.insertId;
       await connection.query(
         `INSERT INTO course_lectures (course_id, section_name, lecture_order, title, duration, video_url, is_free_preview) VALUES
-        (?, 'Fundamentals', 1, 'Google Ads Architecture & Search Auction', '10m', 'https://res.cloudinary.com/demo/video/upload/sample.mp4', TRUE),
+        (?, 'Fundamentals', 1, 'Google Ads Architecture & Search Auction', '10m', '', TRUE),
         (?, 'Fundamentals', 2, 'Keyword Research with Planner', '25m', '', FALSE),
         (?, 'Execution', 3, 'Creating Search Campaigns & Extensions', '35m', '', FALSE),
         (?, 'Execution', 4, 'Conversion Tracking with GTM & GA4', '30m', '', FALSE)`,
@@ -478,6 +478,13 @@ export const initDB = async () => {
 
       console.log("🌱 Default Courses & Lectures seeded into MySQL database.");
     }
+
+    // Clean up dead Cloudinary demo sample.mp4 URLs (returns 404 Not Found)
+    try {
+      await connection.query(
+        "UPDATE course_lectures SET video_url = '' WHERE video_url = 'https://res.cloudinary.com/demo/video/upload/sample.mp4'"
+      );
+    } catch (_) {}
 
     // Seed initial course quizzes if table is empty
     const [existingQuizzes] = await connection.query("SELECT id FROM course_quizzes LIMIT 1");

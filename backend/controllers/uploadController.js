@@ -37,6 +37,17 @@ const streamUpload = (fileBuffer, options) => {
   });
 };
 
+// Chunked Stream Upload for larger video files (>20MB)
+const streamChunkedUpload = (fileBuffer, options) => {
+  return new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_chunked_stream(options, (error, result) => {
+      if (error) return reject(error);
+      resolve(result);
+    });
+    stream.end(fileBuffer);
+  });
+};
+
 // Upload Image (Course Thumbnail, Mentor Photo, Favicon, Logo, Service Image, etc.)
 export const uploadImage = async (req, res) => {
   try {
@@ -106,11 +117,24 @@ export const uploadVideo = async (req, res) => {
     await syncCloudinaryConfig();
 
     const folder = req.body.folder || "skillpreneur_courses/lectures";
-    const result = await streamUpload(req.file.buffer, {
+    const isLargeVideo = req.file.size > 20 * 1024 * 1024; // >20MB uses chunked stream
+    const uploadOptions = {
       folder: folder,
       resource_type: "video",
       chunk_size: 6000000, // 6MB chunks
-    });
+      timeout: 600000, // 10 min timeout for large videos
+    };
+
+    const result = isLargeVideo
+      ? await streamChunkedUpload(req.file.buffer, uploadOptions)
+      : await streamUpload(req.file.buffer, uploadOptions);
+
+    if (!result || !result.secure_url) {
+      return res.status(502).json({
+        success: false,
+        message: "Cloudinary did not return a valid video URL. Please try again.",
+      });
+    }
 
     // Format duration in readable minutes/seconds (e.g. 8m 30s or 15m)
     let formattedDuration = "5m";
@@ -129,6 +153,7 @@ export const uploadVideo = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Video uploaded successfully to Cloudinary!",
+      url: result.secure_url,
       data: {
         url: result.secure_url,
         public_id: result.public_id,
@@ -140,9 +165,14 @@ export const uploadVideo = async (req, res) => {
     });
   } catch (error) {
     console.error("Cloudinary Video Upload Error:", error);
-    return res.status(500).json({
+    const errMsg =
+      error?.error?.message ||
+      error?.message ||
+      "Failed to upload video to Cloudinary";
+    const statusCode = error?.http_code && error.http_code >= 400 && error.http_code < 600 ? error.http_code : 500;
+    return res.status(statusCode).json({
       success: false,
-      message: error.message || "Failed to upload video to Cloudinary",
+      message: errMsg,
     });
   }
 };
